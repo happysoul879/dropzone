@@ -26,6 +26,7 @@ export default function DeviceShare() {
   const [copied, setCopied] = useState(false);
   const channelRef = useRef(null);
   const peersRef = useRef(new Map());
+  const iceQueue = useRef(new Map());
   const incomingChunks = useRef([]);
   const incomingMeta = useRef(null);
   const pendingOffer = useRef(null);
@@ -110,10 +111,16 @@ export default function DeviceShare() {
         setIncoming({ from, file: signal.file });
       } else if (signal.type === "answer") {
         const pc = peersRef.current.get(from);
-        if (pc) await pc.setRemoteDescription(signal.description);
+        if (pc) {
+          await pc.setRemoteDescription(signal.description);
+          const queued = iceQueue.current.get(from) || [];
+          for (const candidate of queued) await pc.addIceCandidate(candidate);
+          iceQueue.current.delete(from);
+        }
       } else if (signal.type === "ice") {
         const pc = peersRef.current.get(from);
-        if (pc && signal.candidate) await pc.addIceCandidate(signal.candidate);
+        if (pc && pc.remoteDescription) await pc.addIceCandidate(signal.candidate);
+        else iceQueue.current.set(from, [...(iceQueue.current.get(from) || []), signal.candidate]);
       } else if (signal.type === "reject") {
         setMessage("The other device declined the file.");
         closePeer(from);
@@ -188,6 +195,9 @@ export default function DeviceShare() {
     try {
       const pc = createPeer(offer.from, false);
       await pc.setRemoteDescription(offer.description);
+      const queued = iceQueue.current.get(offer.from) || [];
+      for (const candidate of queued) await pc.addIceCandidate(candidate);
+      iceQueue.current.delete(offer.from);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       await publish(offer.from, { type: "answer", description: pc.localDescription });
