@@ -94,6 +94,7 @@ export default function DeviceShare() {
     };
     if (initiator) {
       const dc = pc.createDataChannel("dropzone-file", { ordered: true });
+      pc.__dropzoneChannel = dc;
       handleDataChannel(dc, peerId);
     } else {
       pc.ondatachannel = (event) => handleDataChannel(event.channel, peerId);
