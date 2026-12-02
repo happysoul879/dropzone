@@ -1,5 +1,81 @@
-import { put, list, del } from "@vercel/blob";
-import { randomUUID } from "node:crypto";
-const MAX=3*1024*1024, TTL=24*60*60*1000;
-async function cleanExpired(){const {blobs}=await list({prefix:"dropzone/meta/",limit:100});for(const b of blobs){try{const r=await fetch(b.url,{cache:"no-store"});if(!r.ok)continue;const m=await r.json();if(Date.now()>=new Date(m.expiresAt).getTime())await del([b.url,m.fileUrl])}catch(e){console.warn("Cleanup skipped",e)}}}
-export default async function handler(req,res){if(req.method!=="POST")return res.status(405).json({error:"Method not allowed."});try{const {fileName,mimeType,size,base64}=req.body||{};const name=typeof fileName==="string"?fileName.trim().replace(/[\\/\\0]/g,"_").slice(0,180):"";const n=Number(size);if(!name||typeof base64!=="string"||!base64||!Number.isFinite(n)||n<=0)return res.status(400).json({error:"Choose a valid file."});if(n>MAX||base64.length>4*Math.ceil(MAX/3)+8)return res.status(413).json({error:"File limit is 3 MB."});if(!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))return res.status(400).json({error:"Invalid file data."});await cleanExpired();const id=randomUUID().replace(/-/g,""),expiresAt=new Date(Date.now()+TTL).toISOString(),type=typeof mimeType==="string"?mimeType.slice(0,120):"application/octet-stream";const blob=await put("dropzone/files/"+id+"/"+encodeURIComponent(name),Buffer.from(base64,"base64"),{access:"public",addRandomSuffix:false,contentType:type,cacheControlMaxAge:60});const meta={id,fileName:name,mimeType:type,size:n,expiresAt,fileUrl:blob.url,downloadUrl:blob.downloadUrl};await put("dropzone/meta/"+id+".json",JSON.stringify(meta),{access:"public",addRandomSuffix:false,contentType:"application/json",cacheControlMaxAge:60});return res.status(201).json({id,fileName:name,mimeType:type,size:n,expiresAt})}catch(e){console.error("Upload failed",e);return res.status(500).json({error:"Upload failed. Please try again."})}}
+import { handleUpload } from "@vercel/blob/client";
+import { put } from "@vercel/blob";
+
+const MAX = 10 * 1024 * 1024;
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed." });
+  }
+
+  try {
+    const result = await handleUpload({
+      body: req.body,
+      request: req,
+      onBeforeGenerateToken: async (pathname, clientPayload) => {
+        let details;
+        try {
+          details = JSON.parse(clientPayload || "{}");
+        } catch {
+          throw new Error("Invalid upload details.");
+        }
+
+        const id = typeof details.id === "string" ? details.id : "";
+        const fileName = typeof details.fileName === "string"
+          ? details.fileName.trim().replace(/[\\/\\0]/g, "_").slice(0, 180)
+          : "";
+        const mimeType = typeof details.mimeType === "string"
+          ? details.mimeType.slice(0, 120)
+          : "application/octet-stream";
+        const size = Number(details.size);
+
+        if (!/^[a-f0-9]{32}$/i.test(id) || !fileName || !Number.isFinite(size) || size <= 0) {
+          throw new Error("Choose a valid file and try again.");
+        }
+        if (size > MAX) {
+          throw new Error("The file limit is 10 MB.");
+        }
+        if (!pathname.startsWith("dropzone/files/" + id + "/")) {
+          throw new Error("Invalid upload destination.");
+        }
+
+        return {
+          maximumSizeInBytes: MAX,
+          tokenPayload: JSON.stringify({
+            id,
+            fileName,
+            mimeType,
+            size,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+          })
+        };
+      },
+      onUploadCompleted: async ({ blob, tokenPayload }) => {
+        const details = JSON.parse(tokenPayload);
+        const metadata = {
+          ...details,
+          fileUrl: blob.url,
+          downloadUrl: blob.downloadUrl || blob.url
+        };
+
+        await put(
+          "dropzone/meta/" + details.id + ".json",
+          JSON.stringify(metadata),
+          {
+            access: "public",
+            addRandomSuffix: false,
+            contentType: "application/json",
+            cacheControlMaxAge: 60
+          }
+        );
+      }
+    });
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error("Upload handler failed:", error);
+    return res.status(400).json({
+      error: error?.message || "Upload failed. Please try again."
+    });
+  }
+}
