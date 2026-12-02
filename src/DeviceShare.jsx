@@ -24,6 +24,7 @@ export default function DeviceShare() {
   const [incoming, setIncoming] = useState(null);
   const [transfer, setTransfer] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [discoverable, setDiscoverable] = useState(false);
   const channelRef = useRef(null);
   const peersRef = useRef(new Map());
   const iceQueue = useRef(new Map());
@@ -135,6 +136,41 @@ export default function DeviceShare() {
     }
   };
 
+  const enableDiscovery = async () => {
+    if (!supabase) { setMessage("Supabase is not configured. Check the Vercel environment variables."); return; }
+    if (channelRef.current) await supabase.removeChannel(channelRef.current);
+    setDevices([]);
+    setMessage("Turning on automatic discovery…");
+    const channel = supabase.channel("dropzone-global-discovery-v1", {
+      config: { presence: { key: idRef.current }, broadcast: { self: false } }
+    });
+    channel
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState();
+        const list = Object.values(state).flat().filter(item => item.id !== idRef.current);
+        setDevices(list);
+      })
+      .on("broadcast", { event: "signal" }, ({ payload }) => handleSignal(payload))
+      .subscribe(async status => {
+        if (status === "SUBSCRIBED") {
+          channelRef.current = channel;
+          await channel.track({ id: idRef.current, name: deviceName.slice(0, 28), kind: /phone|mobile/i.test(deviceName) ? "phone" : "computer", joinedAt: Date.now() });
+          setDiscoverable(true);
+          setMessage("Automatic discovery is on. Other discoverable DROPZONE devices can now see this device.");
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setDiscoverable(false);
+          setMessage("Could not start automatic discovery. Check your internet and try again.");
+        }
+      });
+  };
+
+  const disableDiscovery = async () => {
+    if (channelRef.current && supabase) await supabase.removeChannel(channelRef.current);
+    channelRef.current = null;
+    setDiscoverable(false);
+    setDevices([]);
+    setMessage("Automatic discovery is off. Your device is no longer listed.");
+  };
   const joinRoom = async (code) => {
     if (!supabase) { setMessage("Supabase is not configured. Check the Vercel environment variables."); return; }
     const normalized = code.replace(/[^A-Z0-9]/gi, "").toUpperCase();
@@ -142,6 +178,7 @@ export default function DeviceShare() {
     setJoining(true); setMessage(""); setDevices([]);
     try {
       if (channelRef.current) await supabase.removeChannel(channelRef.current);
+      setDiscoverable(false);
       const channel = supabase.channel("dropzone-room-" + normalized, {
         config: { presence: { key: idRef.current }, broadcast: { self: false } }
       });
@@ -170,7 +207,7 @@ export default function DeviceShare() {
   const leaveRoom = async () => {
     for (const id of peersRef.current.keys()) closePeer(id);
     if (channelRef.current && supabase) await supabase.removeChannel(channelRef.current);
-    channelRef.current = null; setConnected(false); setRoomCode(""); setDevices([]); setIncoming(null); setTransfer(null); setMessage("You've left the room.");
+    channelRef.current = null; setDiscoverable(false); setConnected(false); setRoomCode(""); setDevices([]); setIncoming(null); setTransfer(null); setMessage("You've left the room.");
   };
 
   const startRoom = () => { const code = makeCode(); setEntryCode(code); joinRoom(code); };
@@ -264,6 +301,16 @@ export default function DeviceShare() {
   return <section className="device-share glass">
     <div className="device-head"><div><p className="eyebrow">DROPZONE DIRECT</p><h2>Send to a nearby device.</h2><p className="device-sub">Pair your phone and computer with one room code. Files travel directly between devices whenever your network allows.</p></div><span className="device-bolt"><Wifi size={20}/></span></div>
     {!connected ? <div className="device-join">
+      {!discoverable ? <div className="discovery-optin">
+        <div className="discovery-copy"><strong>Find devices automatically</strong><small>Turn this on to appear in the live DROPZONE device list. Only your chosen device name and device type are shared.</small></div>
+        <button className="primary device-primary" onClick={enableDiscovery}>Turn on discovery <span>↗</span></button>
+      </div> : <div className="discovery-panel">
+        <div className="device-list-head"><strong>Available DROPZONE devices</strong><span><i/> LIVE</span></div>
+        {devices.length === 0 ? <div className="device-empty"><WifiOff size={21}/><strong>Looking for other devices…</strong><small>Ask the other device to turn on automatic discovery too.</small></div> :
+          <div className="device-list">{devices.map(device => <div className="device-item" key={device.id}><span className="device-avatar">{device.kind === "phone" ? <Smartphone size={20}/> : <Laptop size={20}/>}</span><span className="device-item-info"><b>{device.name}</b><small>Discoverable now</small></span><button className="send-device" onClick={() => { if (pickerRef.current) { pickerRef.current.dataset.peer = device.id; pickerRef.current.click(); } }}><Send size={14}/> Send file</button></div>)}</div>}
+        <button className="leave-room" onClick={disableDiscovery}><X size={14}/> Turn off discovery</button>
+      </div>}
+      <div className="device-or"><span/> OR USE A PRIVATE ROOM CODE <span/></div>
       <label className="device-label">YOUR DEVICE NAME</label>
       <input className="device-input" value={deviceName} maxLength={28} onChange={e => setDeviceName(e.target.value)} placeholder="e.g. My laptop"/>
       <button className="primary device-primary" disabled={joining} onClick={startRoom}>{joining ? "Connecting…" : "Create a room"} <span>↗</span></button>
