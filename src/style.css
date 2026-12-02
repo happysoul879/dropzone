@@ -55,3 +55,13 @@
 .device-message{margin:13px 0 0;color:#a6c3b7;text-align:center;font-size:10px;line-height:1.5}
 .device-foot{display:flex;align-items:center;justify-content:center;gap:6px;margin:17px 0 0;color:#71878a;font-size:9px}
 @media(max-width:650px){.device-share{padding:17px 13px;border-radius:18px;margin-bottom:19px}.device-head h2{font-size:19px}.device-head{gap:10px}.device-bolt{width:36px;height:36px;flex-basis:36px}.room-code{font-size:21px}.copy-code{padding:9px;font-size:9px}.device-item{gap:8px;padding:9px}.send-device{padding:9px;font-size:9px}.device-foot{text-align:center;line-height:1.5}}
+
+/* Opt-in automatic discovery */
+.discovery-optin,.discovery-panel{margin:18px 0 20px;padding:16px;border:1px solid #9af0ce35;border-radius:13px;background:#9af0ce09}
+.discovery-copy strong,.discovery-copy small{display:block}
+.discovery-copy strong{font-size:13px;color:#e8f7ef}
+.discovery-copy small{margin-top:6px;color:#91a5ad;font-size:10px;line-height:1.6}
+.discovery-optin .device-primary{margin-top:13px}
+.discovery-panel .device-list-head{margin-top:0}
+.discovery-panel .leave-room{margin-bottom:0}
+@media(max-width:650px){.discovery-optin,.discovery-panel{padding:13px}}
