@@ -77,20 +77,25 @@ export default function DeviceShare() {
     dc.onclose = () => setMessage("Device connection closed.");
   };
 
-  const createPeer = (peerId, initiator) => {
+  const createPeer = async (peerId, initiator) => {
     closePeer(peerId);
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" }
-      ]
-    });
+    setMessage("Preparing secure connection…");
+    const response = await fetch("/api/turn");
+    const credentials = await response.json();
+    if (!response.ok || !Array.isArray(credentials.iceServers)) {
+      throw new Error(credentials.error || "Could not prepare the relay connection.");
+    }
+    const iceServers = credentials.iceServers.map(server => ({
+      ...server,
+      urls: Array.isArray(server.urls) ? server.urls.filter(url => !/:(53)(\\?|$)/.test(url)) : server.urls
+    }));
+    const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
     peersRef.current.set(peerId, pc);
     pc.onicecandidate = (event) => {
       if (event.candidate) publish(peerId, { type: "ice", candidate: event.candidate });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") setMessage("Direct device connection established.");
+      if (pc.connectionState === "connected") setMessage("Device connection established (direct or secure relay).");
       if (["failed", "disconnected"].includes(pc.connectionState)) setMessage("Connection interrupted. Try reconnecting both devices.");
     };
     if (initiator) {
@@ -179,7 +184,7 @@ export default function DeviceShare() {
     if (!file) { pickerRef.current?.click(); return; }
     if (file.size > 100 * 1024 * 1024) { setMessage("Device transfers currently support files up to 100 MB."); return; }
     setMessage("Connecting to " + peer.name + "…");
-    const pc = createPeer(peer.id, true);
+    const pc = await createPeer(peer.id, true);
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -193,7 +198,7 @@ export default function DeviceShare() {
     if (!offer) return;
     setIncoming(null);
     try {
-      const pc = createPeer(offer.from, false);
+      const pc = await createPeer(offer.from, false);
       await pc.setRemoteDescription(offer.description);
       const queued = iceQueue.current.get(offer.from) || [];
       for (const candidate of queued) await pc.addIceCandidate(candidate);
